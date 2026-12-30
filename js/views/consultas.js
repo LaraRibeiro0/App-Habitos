@@ -7,7 +7,7 @@
 import { estado, recarregarBase, ir } from '../app.js';
 import * as db from '../data.js';
 import * as st from '../stats.js';
-import { $, $$, esc, hoje, dataCurta, diasEntre, duracao, num, lerNumero, janela, aviso, mostrarErro } from '../util.js';
+import { $, $$, esc, hoje, nomeMes, dataCurta, diasEntre, duracao, num, lerNumero, janela, aviso, mostrarErro } from '../util.js';
 
 // Colunas da tabela: campo, título, unidade, e se descer é "bom".
 const MEDIDAS = [
@@ -82,10 +82,28 @@ export async function mostrar(ecra, params, aindaAtual) {
     const dias = await db.carregarPeriodo(p.de, p.ate);
     const n = Math.max(diasEntre(p.de, p.ate), 1);
     const r = st.resumo(dias, perfil, n);
+    // Em quantos dias do período aconteceu uma coisa
+    const diasCom = (teste) => dias.filter(teste).length;
+    const plural = (k) => `${k} ${k === 1 ? 'dia' : 'dias'}`;
+
+    // Meses que o período abrange, cada um com o total de dias do mês
+    const meses = [];
+    for (let a = Number(p.de.slice(0, 4)), m = Number(p.de.slice(5, 7)); ;) {
+      const chave = `${a}-${String(m).padStart(2, '0')}`;
+      meses.push({ chave, nome: nomeMes(m - 1), total: new Date(a, m, 0).getDate() });
+      if (chave >= p.ate.slice(0, 7)) break;
+      if (++m > 12) { m = 1; a++; }
+    }
+    // Uma linha por mês: "· dezembro   5 de 31 dias"
+    const porMes = (teste) => meses.map((m) => {
+      const k = dias.filter((d) => d.data.startsWith(m.chave) && teste(d)).length;
+      return `<div class="contagem suave"><span>· ${m.nome}</span><span>${k} de ${m.total} dias</span></div>`;
+    }).join('');
+    const realizadas = consultas.filter((c) => c.data <= hj).length;
     const ref = r.refeicoes;
     const pct = (x) => (ref.total ? Math.round((x / ref.total) * 100) : 0);
     const atividades = Object.entries(r.porAtividade)
-      .map(([id, v]) => ({ nome: estado.categorias.find((c) => c.id === id)?.nome || 'Atividade', ...v }))
+      .map(([id, v]) => ({ id, nome: estado.categorias.find((c) => c.id === id)?.nome || 'Atividade', ...v }))
       .sort((a, b) => b.vezes - a.vezes);
     const varPeso = r.pesoInicio && r.pesoFim && r.pesoInicio.data !== r.pesoFim.data
       ? r.pesoFim.peso - r.pesoInicio.peso : null;
@@ -95,16 +113,19 @@ export async function mostrar(ecra, params, aindaAtual) {
       <p class="suave pequeno">${dataCurta(p.de)} → ${p.atual ? 'hoje' : dataCurta(p.ate)} · ${r.diasRegistados} de ${n} dias registados
         ${faltam != null && faltam >= 0 ? ` · próxima consulta ${faltam === 0 ? 'hoje' : `daqui a ${faltam} dias (${dataCurta(p.proxima)})`}` : ''}</p>
       <div class="contagens">
-        <div class="contagem"><span>Treinos por semana</span><strong>${num(r.treinosPorSemana)}</strong></div>
-        ${atividades.map((a) => `<div class="contagem suave"><span>· ${esc(a.nome)}</span><span>${a.vezes}× ${a.minutos ? `· ${duracao(a.minutos)}` : ''}</span></div>`).join('')}
+        <div class="contagem"><span>Consultas realizadas</span><strong>${realizadas}</strong></div>
+        <div class="contagem"><span>Dias com treino</span><span></span></div>
+        ${porMes((d) => (d.atividades_dia || []).length > 0)}
+        ${atividades.map((a) => `<div class="contagem suave"><span>· ${esc(a.nome)}</span><span>${plural(diasCom((d) => (d.atividades_dia || []).some((x) => x.categoria_id === a.id)))}${a.minutos ? ` · ${duracao(a.minutos)}` : ''}</span></div>`).join('')}
         <div class="contagem"><span>Refeições dentro do plano</span><strong>${ref.total ? pct(ref.plano) + '%' : '—'}</strong></div>
         ${ref.total ? `<div class="contagem suave"><span>· parcialmente / livres</span><span>${pct(ref.parcial)}% / ${pct(ref.livre)}%</span></div>` : ''}
         <div class="contagem"><span>Sono médio por noite</span><strong>${duracao(r.sonoMedio)}</strong></div>
         <div class="contagem"><span>Líquidos por dia</span><strong>${r.liquidosMedio != null ? num(r.liquidosMedio / 1000, 2) + ' L' : '—'}</strong></div>
-        ${perfil.acompanha_meditacao ? `<div class="contagem"><span>Meditação</span><strong>${num(r.meditacaoPorSemana)} dias/semana</strong></div>` : ''}
-        ${perfil.acompanha_leitura ? `<div class="contagem"><span>Leitura</span><strong>${num(r.leituraPorSemana)} dias/semana</strong></div>` : ''}
+        ${perfil.acompanha_meditacao ? `<div class="contagem"><span>Meditação</span><strong>${plural(r.meditacao.dias)}</strong></div>` : ''}
+        ${perfil.acompanha_leitura ? `<div class="contagem"><span>Leitura</span><strong>${plural(r.leitura.dias)}</strong></div>` : ''}
         ${estado.categorias.filter((c) => c.tipo === 'habito' && !c.arquivada).map((h) =>
-          `<div class="contagem"><span>${esc(h.nome)}</span><strong>${r.porHabito[h.id] || 0} de ${n} dias</strong></div>`).join('')}
+          `<div class="contagem"><span>${esc(h.nome)}</span><span></span></div>
+          ${porMes((d) => (d.habitos_dia || []).some((x) => x.categoria_id === h.id))}`).join('')}
         <div class="contagem"><span>Peso (pesagens em casa)</span><strong>${varPeso != null ? `${varPeso > 0 ? '+' : ''}${num(varPeso)} kg` : '—'}</strong></div>
       </div>`;
   }
