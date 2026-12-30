@@ -39,11 +39,19 @@ function listaFiltros(perfil) {
   return filtros;
 }
 
+// Guarda os filtros ligados e todos os que já existiam nessa altura
+// ("conhecidos"), para sabermos quais são novos.
 function lerFiltrosGuardados() {
-  try { return JSON.parse(localStorage.getItem(CHAVE_FILTROS)); } catch { return null; }
+  try {
+    const v = JSON.parse(localStorage.getItem(CHAVE_FILTROS));
+    if (Array.isArray(v)) return { ativos: v, conhecidos: v }; // formato antigo
+    return v;
+  } catch { return null; }
 }
-function guardarFiltros(ativos) {
-  try { localStorage.setItem(CHAVE_FILTROS, JSON.stringify([...ativos])); } catch { /* sem armazenamento */ }
+function guardarFiltros(ativos, filtros) {
+  try {
+    localStorage.setItem(CHAVE_FILTROS, JSON.stringify({ ativos: [...ativos], conhecidos: filtros.map((f) => f.chave) }));
+  } catch { /* sem armazenamento */ }
 }
 
 export async function mostrar(ecra, params, aindaAtual) {
@@ -70,10 +78,16 @@ export async function mostrar(ecra, params, aindaAtual) {
   );
   // Um filtro "normal" só se aplica a dias com registo
   const aplica = (f, d, data) => (f.semDia ? f.teste(d, data) : Boolean(d) && f.teste(d, data));
+  // Por defeito: atividades, outros hábitos e refeições livres.
+  // Uma atividade ou hábito criado depois aparece logo ligado.
+  const porDefeito = (f) => f.chave.startsWith('a:') || f.chave.startsWith('h:') || f.chave === 'livre';
   const guardados = lerFiltrosGuardados();
   const ativos = new Set(guardados
-    ? guardados.filter((k) => filtros.some((f) => f.chave === k))
-    : filtros.filter((f) => f.chave.startsWith('a:') || f.chave.startsWith('h:') || f.chave === 'livre').map((f) => f.chave));
+    ? [
+      ...guardados.ativos.filter((k) => filtros.some((f) => f.chave === k)),
+      ...filtros.filter((f) => porDefeito(f) && !guardados.conhecidos.includes(f.chave)).map((f) => f.chave),
+    ]
+    : filtros.filter(porDefeito).map((f) => f.chave));
 
   const mesAnt = new Date(ano, mes - 2, 1);
   const mesSeg = new Date(ano, mes, 1);
@@ -136,7 +150,7 @@ export async function mostrar(ecra, params, aindaAtual) {
     $$('[data-filtro]', ecra).forEach((b) => b.addEventListener('click', () => {
       const k = b.dataset.filtro;
       if (ativos.has(k)) ativos.delete(k); else ativos.add(k);
-      guardarFiltros(ativos);
+      guardarFiltros(ativos, filtros);
       desenhar();
     }));
   }

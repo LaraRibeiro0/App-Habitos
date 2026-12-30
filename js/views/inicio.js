@@ -56,7 +56,6 @@ export async function mostrar(ecra, _params, aindaAtual) {
   const diasProxima = proxima ? diasEntre(hj, proxima) : null;
 
   const habitos = estado.categorias.filter((c) => c.tipo === 'habito' && !c.arquivada);
-  const diasSemana = diasEntre(semana.de, hj) + 1; // dias desta semana até hoje
   // Tarefas: em aberto, atrasadas, e feitas esta semana
   const abertas = tarefas.filter((t) => t.estado === 'por_fazer' || t.estado === 'a_fazer');
   const atrasadas = abertas.filter((t) => t.data && t.data < hj).length;
@@ -160,12 +159,12 @@ export async function mostrar(ecra, _params, aindaAtual) {
 
       ${habitos.length ? `
       <div class="cartao metrica metrica-larga">
-        <span class="rotulo">Outros hábitos</span>
+        <span class="rotulo">Outros hábitos · dias esta semana</span>
         <div class="contagens">
           ${habitos.map((h) => {
             const n = semana.porHabito[h.id] || 0;
             return `<div class="contagem"><span><span class="ponto" style="display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:8px;background:${esc(h.cor)}"></span>${esc(h.nome)}</span>
-              <strong>${n} de ${diasSemana} ${diasSemana === 1 ? 'dia' : 'dias'}</strong></div>`;
+              <strong>${n} ${n === 1 ? 'dia' : 'dias'}</strong></div>`;
           }).join('')}
         </div>
       </div>` : ''}

@@ -80,7 +80,8 @@ export async function mostrar(ecra, params, aindaAtual) {
     if (!p) { caixa.innerHTML = '<p class="suave pequeno">Regista a primeira consulta para veres aqui o resumo do período.</p>'; return; }
     caixa.innerHTML = '<p class="suave pequeno">A calcular…</p>';
     const dias = await db.carregarPeriodo(p.de, p.ate);
-    const n = Math.max(diasEntre(p.de, p.ate), 1);
+    // O período atual inclui o dia de hoje
+    const n = Math.max(diasEntre(p.de, p.ate) + (p.atual ? 1 : 0), 1);
     const r = st.resumo(dias, perfil, n);
     // Em quantos dias do período aconteceu uma coisa
     const diasCom = (teste) => dias.filter(teste).length;
@@ -109,25 +110,88 @@ export async function mostrar(ecra, params, aindaAtual) {
       ? r.pesoFim.peso - r.pesoInicio.peso : null;
     const faltam = p.proxima ? diasEntre(hj, p.proxima) : null;
 
+    const habitos = estado.categorias.filter((c) => c.tipo === 'habito' && !c.arquivada);
+    const temTreino = (d) => (d.atividades_dia || []).length > 0;
+    const fezAtividade = (id) => (d) => (d.atividades_dia || []).some((x) => x.categoria_id === id);
+    const fezHabito = (id) => (d) => (d.habitos_dia || []).some((x) => x.categoria_id === id);
+
+    // Barras por mês: "novembro ▓▓▓░░ 9 de 30". Tocar abre o calendário desse mês.
+    const barrasMes = (teste, cor) => meses.map((m) => {
+      const k = dias.filter((d) => d.data.startsWith(m.chave) && teste(d)).length;
+      return `<button type="button" class="res-mes" data-mes="${m.chave}" aria-label="${m.nome}: ${k} de ${m.total} dias, abrir calendário">
+        <span class="res-mes-nome">${m.nome}</span>
+        <span class="res-barra"><span style="width:${(k / m.total) * 100}%;background:${cor}"></span></span>
+        <span class="res-mes-num"><strong>${k}</strong> de ${m.total}</span>
+      </button>`;
+    }).join('');
+
+    let ativSel = null; // atividade escolhida nas fichas (null = todas)
+
     caixa.innerHTML = `
-      <p class="suave pequeno">${dataCurta(p.de)} → ${p.atual ? 'hoje' : dataCurta(p.ate)} · ${r.diasRegistados} de ${n} dias registados
-        ${faltam != null && faltam >= 0 ? ` · próxima consulta ${faltam === 0 ? 'hoje' : `daqui a ${faltam} dias (${dataCurta(p.proxima)})`}` : ''}</p>
-      <div class="contagens">
-        <div class="contagem"><span>Consultas realizadas</span><strong>${realizadas}</strong></div>
-        <div class="contagem"><span>Dias com treino</span><span></span></div>
-        ${porMes((d) => (d.atividades_dia || []).length > 0)}
-        ${atividades.map((a) => `<div class="contagem suave"><span>· ${esc(a.nome)}</span><span>${plural(diasCom((d) => (d.atividades_dia || []).some((x) => x.categoria_id === a.id)))}${a.minutos ? ` · ${duracao(a.minutos)}` : ''}</span></div>`).join('')}
-        <div class="contagem"><span>Refeições dentro do plano</span><strong>${ref.total ? pct(ref.plano) + '%' : '—'}</strong></div>
-        ${ref.total ? `<div class="contagem suave"><span>· parcialmente / livres</span><span>${pct(ref.parcial)}% / ${pct(ref.livre)}%</span></div>` : ''}
-        <div class="contagem"><span>Sono médio por noite</span><strong>${duracao(r.sonoMedio)}</strong></div>
-        <div class="contagem"><span>Líquidos por dia</span><strong>${r.liquidosMedio != null ? num(r.liquidosMedio / 1000, 2) + ' L' : '—'}</strong></div>
-        ${perfil.acompanha_meditacao ? `<div class="contagem"><span>Meditação</span><strong>${plural(r.meditacao.dias)}</strong></div>` : ''}
-        ${perfil.acompanha_leitura ? `<div class="contagem"><span>Leitura</span><strong>${plural(r.leitura.dias)}</strong></div>` : ''}
-        ${estado.categorias.filter((c) => c.tipo === 'habito' && !c.arquivada).map((h) =>
-          `<div class="contagem"><span>${esc(h.nome)}</span><span></span></div>
-          ${porMes((d) => (d.habitos_dia || []).some((x) => x.categoria_id === h.id))}`).join('')}
-        <div class="contagem"><span>Peso (pesagens em casa)</span><strong>${varPeso != null ? `${varPeso > 0 ? '+' : ''}${num(varPeso)} kg` : '—'}</strong></div>
-      </div>`;
+      <p class="suave pequeno">${dataCurta(p.de)} → ${p.atual ? 'hoje' : dataCurta(p.ate)} · ${r.diasRegistados} de ${n} dias registados</p>
+      ${faltam != null && faltam >= 0 ? `<div class="res-aviso">Próxima consulta <strong>${faltam === 0 ? 'hoje' : faltam === 1 ? 'amanhã' : `daqui a ${faltam} dias`}</strong> · ${dataCurta(p.proxima)}</div>` : ''}
+
+      <div class="res-tiles">
+        <div class="res-tile"><span class="rotulo">Consultas</span><span class="res-valor">${realizadas}</span><span class="suave pequeno">${realizadas === 1 ? 'realizada' : 'realizadas'}</span></div>
+        <div class="res-tile"><span class="rotulo">Peso em casa</span>
+          <span class="res-valor ${varPeso == null ? '' : varPeso <= 0 ? 'variacao-baixa' : 'variacao-sobe'}">${varPeso != null ? `${varPeso > 0 ? '+' : ''}${num(varPeso)}` : '—'}</span>
+          <span class="suave pequeno">kg no período</span></div>
+        <div class="res-tile"><span class="rotulo">Sono</span><span class="res-valor">${duracao(r.sonoMedio)}</span><span class="suave pequeno">por noite</span></div>
+        <div class="res-tile"><span class="rotulo">Líquidos</span><span class="res-valor">${r.liquidosMedio != null ? num(r.liquidosMedio / 1000, 2) : '—'}</span><span class="suave pequeno">litros por dia</span></div>
+      </div>
+
+      ${ref.total ? `
+      <div class="res-bloco">
+        <div class="res-bloco-cabeca"><h3>Refeições</h3><strong class="variacao-baixa">${pct(ref.plano)}% no plano</strong></div>
+        <div class="barra-multi" aria-hidden="true">
+          <span style="width:${pct(ref.plano)}%;background:var(--plano)"></span>
+          <span style="width:${pct(ref.parcial)}%;background:var(--parcial)"></span>
+          <span style="width:${pct(ref.livre)}%;background:var(--livre)"></span>
+        </div>
+        <div class="legenda">
+          <span><i style="background:var(--plano)"></i>Dentro do plano ${pct(ref.plano)}%</span>
+          <span><i style="background:var(--parcial)"></i>Parcialmente ${pct(ref.parcial)}%</span>
+          <span><i style="background:var(--livre)"></i>Livres ${pct(ref.livre)}%</span>
+        </div>
+      </div>` : ''}
+
+      <div class="res-bloco" id="res-treinos"></div>
+
+      ${habitos.map((h) => `
+      <div class="res-bloco">
+        <div class="res-bloco-cabeca"><h3><span class="ponto-cor" style="background:${esc(h.cor)}"></span>${esc(h.nome)}</h3>
+          <strong>${plural(diasCom(fezHabito(h.id)))}</strong></div>
+        ${barrasMes(fezHabito(h.id), esc(h.cor))}
+      </div>`).join('')}`;
+
+    // Treinos: as fichas das atividades filtram as barras por mês
+    function desenharTreinos() {
+      const caixaT = $('#res-treinos', caixa);
+      const sel = atividades.find((a) => a.id === ativSel);
+      const teste = sel ? fezAtividade(sel.id) : temTreino;
+      const cor = sel ? esc(estado.categorias.find((c) => c.id === sel.id)?.cor || 'var(--destaque)') : 'var(--destaque)';
+      caixaT.innerHTML = `
+        <div class="res-bloco-cabeca"><h3>${sel ? esc(sel.nome) : 'Dias com treino'}</h3><strong>${plural(diasCom(teste))}</strong></div>
+        ${atividades.length ? `<div class="fichas" role="group" aria-label="Filtrar por atividade">
+          <button type="button" class="ficha" data-ativ="" aria-pressed="${!sel}">Todos</button>
+          ${atividades.map((a) => {
+            const c = estado.categorias.find((x) => x.id === a.id);
+            return `<button type="button" class="ficha" data-ativ="${a.id}" aria-pressed="${a.id === ativSel}">
+              <span class="ponto" style="background:${esc(c?.cor || '#999')}"></span>${esc(a.nome)} <strong>${diasCom(fezAtividade(a.id))}</strong></button>`;
+          }).join('')}
+        </div>` : '<p class="suave pequeno">Sem treinos neste período.</p>'}
+        ${barrasMes(teste, cor)}`;
+      $$('[data-ativ]', caixaT).forEach((b) => b.addEventListener('click', () => {
+        ativSel = b.dataset.ativ || null;
+        desenharTreinos();
+        ligarMeses();
+      }));
+    }
+    function ligarMeses() {
+      $$('[data-mes]', caixa).forEach((b) => { b.onclick = () => ir(`#/calendario/${b.dataset.mes}`); });
+    }
+    desenharTreinos();
+    ligarMeses();
   }
 
   // Medidas extra: uma coluna por cada nome usado
